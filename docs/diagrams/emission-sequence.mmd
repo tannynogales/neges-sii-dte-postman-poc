@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    actor Usuario as Usuario ERP
+    participant FE as Frontend Angular
+    participant API as Backend ERP
+    participant DTE as Adapter DTE
+    participant Store as Storage seguro tenant
+    participant SII as SII Chile
+
+    Usuario->>FE: Crea venta y solicita emitir DTE
+    FE->>API: POST /api/dte/documents/emit
+    API->>DTE: Solicita emisión con venta + tenant
+    DTE->>Store: Obtiene datos empresa, CAF y certificado
+    DTE->>DTE: Genera XML DTE / EnvioDTE
+    DTE->>DTE: Firma XML DTE
+    DTE->>SII: CrSeed.getSeed
+    SII-->>DTE: Semilla
+    DTE->>DTE: Firma semilla con certificado tenant
+    DTE->>SII: GetTokenFromSeed.getToken
+    SII-->>DTE: Token
+    DTE->>SII: Upload EnvioDTE firmado
+    SII-->>DTE: Recepción + TRACKID
+    DTE->>Store: Guarda XML, TRACKID y estado inicial
+    DTE->>SII: QueryEstUp / QueryEstDte
+    SII-->>DTE: Estado aceptado/rechazado/en proceso
+    DTE->>API: Resultado emisión
+    API->>FE: Estado visible al usuario

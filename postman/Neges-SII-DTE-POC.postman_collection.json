@@ -1,0 +1,1145 @@
+{
+  "info": {
+    "_postman_id": "6df21dd5-2abf-44f4-8a15-177ccfac337c",
+    "name": "Neges · SII DTE POC · Facturación electrónica Chile",
+    "description": "# Neges · SII DTE POC\n\nColección Postman para una POC de integración directa con el SII de Chile para DTE/facturación electrónica.\n\n## Qué cubre\n1. Obtener semilla (`CrSeed`).\n2. Enviar semilla firmada y obtener token (`GetTokenFromSeed`).\n3. Subir XML `EnvioDTE` firmado mediante multipart/form-data (`DTEUpload`).\n4. Consultar estado del envío (`QueryEstUp`).\n5. Consultar estado del DTE (`QueryEstDte` y `QueryEstDteAv`).\n6. Probar un adapter propio para backend multi-tenant, pensado para Strapi/Node.\n\n## Importante\nPostman NO debería ser responsable de firmar XML con certificados reales. Para una POC seria, usa Postman para orquestar y observar requests/responses, pero firma la semilla y los DTE en un servicio backend controlado.\n\n## Ambientes\nImporta junto con:\n- `SII-Certificacion.postman_environment.json`\n- `SII-Produccion.postman_environment.json`\n- `Neges-Local-Adapter.postman_environment.json`\n\n## Orden sugerido\n1. `01 · SII Auth / 01 · Obtener semilla`\n2. Firmar `seed_unsigned_xml` fuera de Postman o vía adapter.\n3. Pegar resultado en `signed_seed_xml`.\n4. `01 · SII Auth / 02 · Obtener token desde semilla firmada`\n5. `02 · SII Upload / 01 · Upload EnvioDTE XML firmado`\n6. `03 · SII Estado / 01 · Consultar estado de envío por TrackId`\n\n",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00 · Guía rápida",
+      "description": "Notas de uso dentro de la colección.",
+      "item": [
+        {
+          "name": "README · Cómo usar esta colección",
+          "id": "a1dc4c62-3a4f-404f-aecd-6e72381a5c2c",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "https://www.sii.cl/factura_electronica/factura_mercado/instructivo.htm"
+            },
+            "description": "Lee esto antes de probar:\n\n1. Importa colección + ambiente de certificación.\n2. Completa variables del tenant: RUT empresa, RUT firmante, receptor, tipo DTE, folio, fecha y monto.\n3. Ejecuta `Obtener semilla`.\n4. Firma `seed_unsigned_xml` usando un backend local o script externo. No dejes certificados reales en Postman.\n5. Pega el resultado firmado en `signed_seed_xml`.\n6. Ejecuta `Obtener token`.\n7. Sube un `EnvioDTE` XML firmado en `Upload EnvioDTE XML firmado`.\n8. Usa `track_id` para consultar estado.\n\nPara arquitectura SaaS/multi-tenant, considera el folder `Adapter backend multi-tenant` como contrato inicial de API.\n"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "01 · SII Auth · Semilla y token",
+      "description": "Flujo oficial de autenticación automática del SII: obtener semilla, firmarla con certificado digital y obtener token.",
+      "item": [
+        {
+          "name": "01 · Obtener semilla · CrSeed.getSeed",
+          "id": "7c44c0d8-2ef2-464b-996a-77dd36a92a9d",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8",
+                "type": "text"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"\"",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/CrSeed.jws"
+            },
+            "description": "Obtiene una semilla desde el Web Service CrSeed. Guarda `sii_seed` y `seed_unsigned_xml` en el ambiente.",
+            "body": {
+              "mode": "raw",
+              "raw": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SOAP-ENV:Envelope\n  xmlns:SOAP-ENV=\"http://schemas.xmlsoap.org/soap/envelope/\"\n  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n  xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"\n  SOAP-ENV:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\n  <SOAP-ENV:Body>\n    <m:getSeed xmlns:m=\"{{sii_crseed_ns}}\" />\n  </SOAP-ENV:Body>\n</SOAP-ENV:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "function xmlUnescape(value) {",
+                  "  return value",
+                  "    .replace(/&lt;/g, '<')",
+                  "    .replace(/&gt;/g, '>')",
+                  "    .replace(/&amp;/g, '&')",
+                  "    .replace(/&quot;/g, '\"')",
+                  "    .replace(/&#39;/g, \"'\");",
+                  "}",
+                  "",
+                  "function captureTag(tag, variableName) {",
+                  "  const raw = pm.response.text();",
+                  "  const text = xmlUnescape(raw);",
+                  "  const regex = new RegExp('<' + tag + '>([\\\\s\\\\S]*?)<\\\\/' + tag + '>', 'i');",
+                  "  const match = text.match(regex);",
+                  "  if (match && match[1]) {",
+                  "    pm.environment.set(variableName, match[1].trim());",
+                  "    console.log(variableName + ' = ' + match[1].trim());",
+                  "    return match[1].trim();",
+                  "  }",
+                  "  console.warn('No se encontró tag <' + tag + '> en la respuesta.');",
+                  "  return null;",
+                  "}",
+                  "",
+                  "pm.test(\"Respuesta HTTP recibida desde SII\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 500]);",
+                  "});",
+                  "",
+                  "const raw = pm.response.text();",
+                  "const text = xmlUnescape(raw);",
+                  "",
+                  "// El SII suele devolver el XML de negocio como string dentro del SOAP.",
+                  "// Intentamos capturar SEMILLA directamente o desde el XML escapado.",
+                  "const seed = captureTag('SEMILLA', 'sii_seed');",
+                  "",
+                  "if (seed) {",
+                  "  const unsignedSeedXml = `<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>",
+                  "<getToken>",
+                  "  <item>",
+                  "    <Semilla>${seed}</Semilla>",
+                  "  </item>",
+                  "</getToken>`;",
+                  "  pm.environment.set('seed_unsigned_xml', unsignedSeedXml);",
+                  "}",
+                  "",
+                  "pm.environment.set('last_seed_response_raw', raw);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 · Obtener token · GetTokenFromSeed.getToken",
+          "id": "d3de3e34-1332-4713-a9c7-1058a500f2ea",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8",
+                "type": "text"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"\"",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/GetTokenFromSeed.jws"
+            },
+            "description": "Envía la semilla firmada en `signed_seed_xml` y guarda `sii_token` si el SII responde con token.",
+            "body": {
+              "mode": "raw",
+              "raw": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SOAP-ENV:Envelope\n  xmlns:SOAP-ENV=\"http://schemas.xmlsoap.org/soap/envelope/\"\n  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n  xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"\n  SOAP-ENV:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\n  <SOAP-ENV:Body>\n    <m:getToken xmlns:m=\"{{sii_gettoken_ns}}\">\n      <pszXml xsi:type=\"xsd:string\"><![CDATA[{{signed_seed_xml}}]]></pszXml>\n    </m:getToken>\n  </SOAP-ENV:Body>\n</SOAP-ENV:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "function xmlUnescape(value) {",
+                  "  return value",
+                  "    .replace(/&lt;/g, '<')",
+                  "    .replace(/&gt;/g, '>')",
+                  "    .replace(/&amp;/g, '&')",
+                  "    .replace(/&quot;/g, '\"')",
+                  "    .replace(/&#39;/g, \"'\");",
+                  "}",
+                  "",
+                  "function captureTag(tag, variableName) {",
+                  "  const raw = pm.response.text();",
+                  "  const text = xmlUnescape(raw);",
+                  "  const regex = new RegExp('<' + tag + '>([\\\\s\\\\S]*?)<\\\\/' + tag + '>', 'i');",
+                  "  const match = text.match(regex);",
+                  "  if (match && match[1]) {",
+                  "    pm.environment.set(variableName, match[1].trim());",
+                  "    console.log(variableName + ' = ' + match[1].trim());",
+                  "    return match[1].trim();",
+                  "  }",
+                  "  console.warn('No se encontró tag <' + tag + '> en la respuesta.');",
+                  "  return null;",
+                  "}",
+                  "",
+                  "pm.test(\"Respuesta HTTP recibida desde SII\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 500]);",
+                  "});",
+                  "",
+                  "const token = captureTag('TOKEN', 'sii_token');",
+                  "captureTag('ESTADO', 'token_estado');",
+                  "",
+                  "pm.environment.set('last_token_response_raw', pm.response.text());",
+                  "",
+                  "if (!token) {",
+                  "  console.warn(\"No se obtuvo TOKEN. Revisa signed_seed_xml, certificado, representación y ambiente.\");",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 · SII Upload · Envío DTE",
+      "description": "Carga de XML EnvioDTE firmado al CGI del SII usando multipart/form-data y cookie TOKEN.",
+      "item": [
+        {
+          "name": "01 · Upload EnvioDTE XML firmado · DTEUpload",
+          "id": "0618177b-4b33-4718-bbd1-faef9cd408a9",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "TOKEN={{sii_token}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "*/*",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{sii_base_url}}/cgi_dte/UPL/DTEUpload"
+            },
+            "description": "Sube un archivo XML EnvioDTE ya firmado. Postman no firma el XML; debes seleccionar localmente el archivo final firmado en el campo `archivo`.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "rutSender",
+                  "value": "{{rut_sender}}",
+                  "type": "text"
+                },
+                {
+                  "key": "dvSender",
+                  "value": "{{dv_sender}}",
+                  "type": "text"
+                },
+                {
+                  "key": "rutCompany",
+                  "value": "{{rut_company}}",
+                  "type": "text"
+                },
+                {
+                  "key": "dvCompany",
+                  "value": "{{dv_company}}",
+                  "type": "text"
+                },
+                {
+                  "key": "archivo",
+                  "type": "file",
+                  "src": "examples/EnvioDTE_signed.xml"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "function xmlUnescape(value) {",
+                  "  return value",
+                  "    .replace(/&lt;/g, '<')",
+                  "    .replace(/&gt;/g, '>')",
+                  "    .replace(/&amp;/g, '&')",
+                  "    .replace(/&quot;/g, '\"')",
+                  "    .replace(/&#39;/g, \"'\");",
+                  "}",
+                  "",
+                  "function captureTag(tag, variableName) {",
+                  "  const raw = pm.response.text();",
+                  "  const text = xmlUnescape(raw);",
+                  "  const regex = new RegExp('<' + tag + '>([\\\\s\\\\S]*?)<\\\\/' + tag + '>', 'i');",
+                  "  const match = text.match(regex);",
+                  "  if (match && match[1]) {",
+                  "    pm.environment.set(variableName, match[1].trim());",
+                  "    console.log(variableName + ' = ' + match[1].trim());",
+                  "    return match[1].trim();",
+                  "  }",
+                  "  console.warn('No se encontró tag <' + tag + '> en la respuesta.');",
+                  "  return null;",
+                  "}",
+                  "",
+                  "pm.test(\"Respuesta HTTP recibida desde SII\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 500]);",
+                  "});",
+                  "",
+                  "captureTag('STATUS', 'upload_status');",
+                  "captureTag('TRACKID', 'track_id');",
+                  "captureTag('RUTSENDER', 'upload_rut_sender');",
+                  "captureTag('RUTCOMPANY', 'upload_rut_company');",
+                  "",
+                  "pm.environment.set('last_upload_response_raw', pm.response.text());"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 · SII Estado · Consultas",
+      "description": "Consultas SOAP para revisar estado de upload y estado de un DTE específico.",
+      "item": [
+        {
+          "name": "01 · Consultar estado de envío · QueryEstUp.getEstUp",
+          "id": "35069022-b777-481a-ba90-7a57e166a7ce",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8",
+                "type": "text"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"\"",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/QueryEstUp.jws"
+            },
+            "description": "Consulta el estado de un archivo DTE enviado mediante upload usando `rut_company`, `dv_company`, `track_id` y `sii_token`.",
+            "body": {
+              "mode": "raw",
+              "raw": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SOAP-ENV:Envelope\n  xmlns:SOAP-ENV=\"http://schemas.xmlsoap.org/soap/envelope/\"\n  xmlns:SOAP-ENC=\"http://schemas.xmlsoap.org/soap/encoding/\"\n  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n  xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"\n  SOAP-ENV:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\n  <SOAP-ENV:Body>\n    <m:getEstUp xmlns:m=\"{{sii_query_est_up_ns}}\">\n      <Rut xsi:type=\"xsd:string\">{{rut_company}}</Rut>\n      <Dv xsi:type=\"xsd:string\">{{dv_company}}</Dv>\n      <TrackId xsi:type=\"xsd:string\">{{track_id}}</TrackId>\n      <Token xsi:type=\"xsd:string\">{{sii_token}}</Token>\n    </m:getEstUp>\n  </SOAP-ENV:Body>\n</SOAP-ENV:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "function xmlUnescape(value) {",
+                  "  return value",
+                  "    .replace(/&lt;/g, '<')",
+                  "    .replace(/&gt;/g, '>')",
+                  "    .replace(/&amp;/g, '&')",
+                  "    .replace(/&quot;/g, '\"')",
+                  "    .replace(/&#39;/g, \"'\");",
+                  "}",
+                  "",
+                  "function captureTag(tag, variableName) {",
+                  "  const raw = pm.response.text();",
+                  "  const text = xmlUnescape(raw);",
+                  "  const regex = new RegExp('<' + tag + '>([\\\\s\\\\S]*?)<\\\\/' + tag + '>', 'i');",
+                  "  const match = text.match(regex);",
+                  "  if (match && match[1]) {",
+                  "    pm.environment.set(variableName, match[1].trim());",
+                  "    console.log(variableName + ' = ' + match[1].trim());",
+                  "    return match[1].trim();",
+                  "  }",
+                  "  console.warn('No se encontró tag <' + tag + '> en la respuesta.');",
+                  "  return null;",
+                  "}",
+                  "",
+                  "pm.test(\"Respuesta HTTP recibida desde SII\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 500]);",
+                  "});",
+                  "",
+                  "captureTag('ESTADO', 'last_query_estado');",
+                  "captureTag('GLOSA', 'last_query_glosa');",
+                  "captureTag('TRACKID', 'last_query_track_id');",
+                  "captureTag('NUM_ATENCION', 'last_query_num_atencion');",
+                  "",
+                  "pm.environment.set('last_query_response_raw', pm.response.text());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 · Consultar estado DTE · QueryEstDte.getEstDte",
+          "id": "7b89354c-8170-4e99-b3aa-dd1b18e76895",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8",
+                "type": "text"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"\"",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/QueryEstDte.jws"
+            },
+            "description": "Consulta el estado de un DTE usando emisor, receptor, tipo, folio, fecha, monto y token.",
+            "body": {
+              "mode": "raw",
+              "raw": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SOAP-ENV:Envelope\n  xmlns:SOAP-ENV=\"http://schemas.xmlsoap.org/soap/envelope/\"\n  xmlns:SOAP-ENC=\"http://schemas.xmlsoap.org/soap/encoding/\"\n  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n  xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"\n  SOAP-ENV:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\n  <SOAP-ENV:Body>\n    <m:getEstDte xmlns:m=\"{{sii_query_est_dte_ns}}\">\n      <RutConsultante xsi:type=\"xsd:string\">{{rut_sender}}</RutConsultante>\n      <DvConsultante xsi:type=\"xsd:string\">{{dv_sender}}</DvConsultante>\n      <RutCompania xsi:type=\"xsd:string\">{{rut_company}}</RutCompania>\n      <DvCompania xsi:type=\"xsd:string\">{{dv_company}}</DvCompania>\n      <RutReceptor xsi:type=\"xsd:string\">{{rut_receptor}}</RutReceptor>\n      <DvReceptor xsi:type=\"xsd:string\">{{dv_receptor}}</DvReceptor>\n      <TipoDte xsi:type=\"xsd:string\">{{tipo_dte}}</TipoDte>\n      <FolioDte xsi:type=\"xsd:string\">{{folio_dte}}</FolioDte>\n      <FechaEmisionDte xsi:type=\"xsd:string\">{{fecha_emision_dte}}</FechaEmisionDte>\n      <MontoDte xsi:type=\"xsd:string\">{{monto_dte}}</MontoDte>\n      <Token xsi:type=\"xsd:string\">{{sii_token}}</Token>\n    </m:getEstDte>\n  </SOAP-ENV:Body>\n</SOAP-ENV:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "function xmlUnescape(value) {",
+                  "  return value",
+                  "    .replace(/&lt;/g, '<')",
+                  "    .replace(/&gt;/g, '>')",
+                  "    .replace(/&amp;/g, '&')",
+                  "    .replace(/&quot;/g, '\"')",
+                  "    .replace(/&#39;/g, \"'\");",
+                  "}",
+                  "",
+                  "function captureTag(tag, variableName) {",
+                  "  const raw = pm.response.text();",
+                  "  const text = xmlUnescape(raw);",
+                  "  const regex = new RegExp('<' + tag + '>([\\\\s\\\\S]*?)<\\\\/' + tag + '>', 'i');",
+                  "  const match = text.match(regex);",
+                  "  if (match && match[1]) {",
+                  "    pm.environment.set(variableName, match[1].trim());",
+                  "    console.log(variableName + ' = ' + match[1].trim());",
+                  "    return match[1].trim();",
+                  "  }",
+                  "  console.warn('No se encontró tag <' + tag + '> en la respuesta.');",
+                  "  return null;",
+                  "}",
+                  "",
+                  "pm.test(\"Respuesta HTTP recibida desde SII\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 500]);",
+                  "});",
+                  "",
+                  "captureTag('ESTADO', 'last_query_estado');",
+                  "captureTag('GLOSA', 'last_query_glosa');",
+                  "captureTag('TRACKID', 'last_query_track_id');",
+                  "captureTag('NUM_ATENCION', 'last_query_num_atencion');",
+                  "",
+                  "pm.environment.set('last_query_response_raw', pm.response.text());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 · Consulta avanzada estado DTE · QueryEstDteAv.getEstDteAv",
+          "id": "684aaf5f-fb67-4e0a-bf33-b65d9f424341",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8",
+                "type": "text"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"\"",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/services/QueryEstDteAv"
+            },
+            "description": "Consulta avanzada del estado del DTE. Requiere además `firma_dte_ted` tomada desde el TED/timbre del documento.",
+            "body": {
+              "mode": "raw",
+              "raw": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SOAP-ENV:Envelope\n  xmlns:SOAP-ENV=\"http://schemas.xmlsoap.org/soap/envelope/\"\n  xmlns:SOAP-ENC=\"http://schemas.xmlsoap.org/soap/encoding/\"\n  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n  xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n  <SOAP-ENV:Body>\n    <m:getEstDteAv xmlns:m=\"{{sii_query_est_dte_av_ns}}\" SOAP-ENV:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\n      <RutEmpresa xsi:type=\"xsd:string\">{{rut_company}}</RutEmpresa>\n      <DvEmpresa xsi:type=\"xsd:string\">{{dv_company}}</DvEmpresa>\n      <RutReceptor xsi:type=\"xsd:string\">{{rut_receptor}}</RutReceptor>\n      <DvReceptor xsi:type=\"xsd:string\">{{dv_receptor}}</DvReceptor>\n      <TipoDte xsi:type=\"xsd:string\">{{tipo_dte}}</TipoDte>\n      <FolioDte xsi:type=\"xsd:string\">{{folio_dte}}</FolioDte>\n      <FechaEmisionDte xsi:type=\"xsd:string\">{{fecha_emision_dte}}</FechaEmisionDte>\n      <MontoDte xsi:type=\"xsd:string\">{{monto_dte}}</MontoDte>\n      <FirmaDte xsi:type=\"xsd:string\">{{firma_dte_ted}}</FirmaDte>\n      <Token xsi:type=\"xsd:string\">{{sii_token}}</Token>\n    </m:getEstDteAv>\n  </SOAP-ENV:Body>\n</SOAP-ENV:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "function xmlUnescape(value) {",
+                  "  return value",
+                  "    .replace(/&lt;/g, '<')",
+                  "    .replace(/&gt;/g, '>')",
+                  "    .replace(/&amp;/g, '&')",
+                  "    .replace(/&quot;/g, '\"')",
+                  "    .replace(/&#39;/g, \"'\");",
+                  "}",
+                  "",
+                  "function captureTag(tag, variableName) {",
+                  "  const raw = pm.response.text();",
+                  "  const text = xmlUnescape(raw);",
+                  "  const regex = new RegExp('<' + tag + '>([\\\\s\\\\S]*?)<\\\\/' + tag + '>', 'i');",
+                  "  const match = text.match(regex);",
+                  "  if (match && match[1]) {",
+                  "    pm.environment.set(variableName, match[1].trim());",
+                  "    console.log(variableName + ' = ' + match[1].trim());",
+                  "    return match[1].trim();",
+                  "  }",
+                  "  console.warn('No se encontró tag <' + tag + '> en la respuesta.');",
+                  "  return null;",
+                  "}",
+                  "",
+                  "pm.test(\"Respuesta HTTP recibida desde SII\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 500]);",
+                  "});",
+                  "",
+                  "captureTag('ESTADO', 'last_query_estado');",
+                  "captureTag('GLOSA', 'last_query_glosa');",
+                  "captureTag('TRACKID', 'last_query_track_id');",
+                  "captureTag('NUM_ATENCION', 'last_query_num_atencion');",
+                  "",
+                  "pm.environment.set('last_query_response_raw', pm.response.text());"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 · WSDL y verificación de endpoints",
+      "description": "Requests GET para inspeccionar WSDL y validar que el ambiente resuelve correctamente.",
+      "item": [
+        {
+          "name": "CrSeed WSDL",
+          "id": "87f7ceed-2ba9-4ffd-af12-515b88fe2d76",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/CrSeed.jws?WSDL"
+            },
+            "description": "Inspecciona WSDL de CrSeed."
+          },
+          "response": []
+        },
+        {
+          "name": "GetTokenFromSeed WSDL",
+          "id": "b0b92c56-c66e-4da3-aac3-a1780698b976",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/GetTokenFromSeed.jws?WSDL"
+            },
+            "description": "Inspecciona WSDL de GetTokenFromSeed."
+          },
+          "response": []
+        },
+        {
+          "name": "QueryEstUp WSDL",
+          "id": "0831007e-a8db-410b-89d6-193c2c44b096",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/QueryEstUp.jws?WSDL"
+            },
+            "description": "Inspecciona WSDL de QueryEstUp."
+          },
+          "response": []
+        },
+        {
+          "name": "QueryEstDte WSDL",
+          "id": "b001cb4f-f488-4549-98aa-cf8d6af6cd0b",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/QueryEstDte.jws?WSDL"
+            },
+            "description": "Inspecciona WSDL de QueryEstDte."
+          },
+          "response": []
+        },
+        {
+          "name": "QueryEstDteAv WSDL",
+          "id": "b7a4d1d0-096e-4862-80a8-2991fee27472",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sii_base_url}}/DTEWS/services/QueryEstDteAv?wsdl"
+            },
+            "description": "Inspecciona WSDL de QueryEstDteAv."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "05 · Adapter backend multi-tenant · Propuesta Neges",
+      "description": "Endpoints propuestos para tu backend Strapi/Node. No son endpoints oficiales del SII; son una arquitectura POC recomendada para no exponer certificados ni lógica tributaria al frontend/Postman.",
+      "item": [
+        {
+          "name": "01 · Health del adapter DTE",
+          "id": "ce58f9b8-b389-4ca6-8c58-1d9819bdb2fe",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/health"
+            },
+            "description": "Verifica que el microservicio/módulo DTE local esté activo."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 · Configurar tenant DTE",
+          "id": "8596f693-8ab2-4ce1-88f1-063b540043ab",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/tenants/{{tenant_slug}}/config"
+            },
+            "description": "Crea/actualiza configuración DTE del tenant. En producción, el certificado debe almacenarse cifrado o en un vault.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantSlug\": \"{{tenant_slug}}\",\n  \"rutCompany\": \"{{rut_company}}-{{dv_company}}\",\n  \"rutSender\": \"{{rut_sender}}-{{dv_sender}}\",\n  \"siiEnvironment\": \"{{sii_environment}}\",\n  \"certificateAlias\": \"{{certificate_alias}}\",\n  \"folioPolicy\": \"tenant-managed-caf\",\n  \"enabledDocuments\": [\n    33,\n    34,\n    39,\n    52,\n    56,\n    61\n  ],\n  \"notes\": \"POC multi-tenant: el certificado y la clave no deben viajar como variables Postman en producción.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 · Obtener semilla vía adapter",
+          "id": "b8e27580-58ac-464d-a726-31f1a22adba2",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/sii/seed"
+            },
+            "description": "El adapter llama a CrSeed y retorna seed + XML base para firma.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantSlug\": \"{{tenant_slug}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04 · Firmar semilla vía adapter",
+          "id": "1dc48b42-bb9e-4af0-ba4a-2d19c5a2db0c",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/sii/sign-seed"
+            },
+            "description": "Firma la semilla usando el certificado del tenant. Guarda signed_seed_xml si el adapter lo devuelve.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantSlug\": \"{{tenant_slug}}\",\n  \"seed\": \"{{sii_seed}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05 · Obtener token vía adapter",
+          "id": "b70436b1-dc70-47bc-81b2-9b0d7a2132ae",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/sii/token"
+            },
+            "description": "El adapter envía la semilla firmada a GetTokenFromSeed y retorna token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantSlug\": \"{{tenant_slug}}\",\n  \"signedSeedXml\": \"{{signed_seed_xml}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06 · Generar preview XML DTE",
+          "id": "2e219d28-95b9-42b5-9967-9ed21f3f9192",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/documents/preview"
+            },
+            "description": "Genera XML preliminar del DTE sin enviarlo al SII. Útil para validar mapeo ERP→DTE.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantSlug\": \"{{tenant_slug}}\",\n  \"document\": {\n    \"type\": \"{{tipo_dte}}\",\n    \"folio\": \"{{folio_dte}}\",\n    \"issueDate\": \"{{fecha_emision_dte}}\",\n    \"receiver\": {\n      \"rut\": \"{{rut_receptor}}-{{dv_receptor}}\",\n      \"businessName\": \"CLIENTE DE PRUEBA\",\n      \"activity\": \"Giro receptor de prueba\",\n      \"address\": \"Dirección de prueba 123\",\n      \"city\": \"Santiago\",\n      \"commune\": \"Santiago\"\n    },\n    \"items\": [\n      {\n        \"name\": \"Producto demo ERP Neges\",\n        \"quantity\": 1,\n        \"unitPrice\": 10000,\n        \"taxable\": true\n      }\n    ],\n    \"totals\": {\n      \"net\": 10000,\n      \"tax\": 1900,\n      \"total\": 11900\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07 · Emitir DTE completo",
+          "id": "dbb8621c-30d7-4488-9d6f-5173e14fa08a",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/documents/emit"
+            },
+            "description": "Flujo ideal del ERP: generar XML, firmar, enviar al SII, guardar TrackId/estado y vincular con venta/stock/contabilidad.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantSlug\": \"{{tenant_slug}}\",\n  \"source\": \"sale\",\n  \"saleId\": \"{{sale_id}}\",\n  \"document\": {\n    \"type\": \"{{tipo_dte}}\",\n    \"folio\": \"{{folio_dte}}\",\n    \"issueDate\": \"{{fecha_emision_dte}}\",\n    \"receiverRut\": \"{{rut_receptor}}-{{dv_receptor}}\",\n    \"amount\": \"{{monto_dte}}\"\n  },\n  \"options\": {\n    \"generateXml\": true,\n    \"signXml\": true,\n    \"sendToSii\": true,\n    \"storePdf\": false\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08 · Consultar documento interno",
+          "id": "db9a7e3d-360a-46f0-94b5-f3916fd90330",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/documents/{{internal_dte_id}}"
+            },
+            "description": "Consulta el documento interno del ERP y su estado SII."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09 · Refrescar estado desde SII",
+          "id": "f864c23f-d159-4306-95e4-d67c77e19102",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{adapter_base_url}}/api/dte/documents/{{internal_dte_id}}/refresh-status"
+            },
+            "description": "Consulta QueryEstUp/QueryEstDte y actualiza el estado interno.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantSlug\": \"{{tenant_slug}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "pm.test(\"Respuesta del adapter recibida\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 400, 401, 403, 404, 409, 422, 500]);",
+                  "});",
+                  "",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) { console.warn(\"Respuesta no JSON\"); }",
+                  "",
+                  "if (data.seed) pm.environment.set(\"sii_seed\", data.seed);",
+                  "if (data.unsignedSeedXml) pm.environment.set(\"seed_unsigned_xml\", data.unsignedSeedXml);",
+                  "if (data.signedSeedXml) pm.environment.set(\"signed_seed_xml\", data.signedSeedXml);",
+                  "if (data.token) pm.environment.set(\"sii_token\", data.token);",
+                  "if (data.trackId) pm.environment.set(\"track_id\", data.trackId);",
+                  "if (data.id) pm.environment.set(\"internal_dte_id\", data.id);",
+                  "if (data.folio) pm.environment.set(\"folio_dte\", String(data.folio));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "sii_base_url",
+      "value": "https://maullin.sii.cl",
+      "type": "string"
+    },
+    {
+      "key": "adapter_base_url",
+      "value": "http://localhost:1337",
+      "type": "string"
+    },
+    {
+      "key": "tenant_slug",
+      "value": "tenant-demo",
+      "type": "string"
+    },
+    {
+      "key": "rut_company",
+      "value": "77777777",
+      "type": "string"
+    },
+    {
+      "key": "dv_company",
+      "value": "7",
+      "type": "string"
+    },
+    {
+      "key": "rut_sender",
+      "value": "66000000",
+      "type": "string"
+    },
+    {
+      "key": "dv_sender",
+      "value": "0",
+      "type": "string"
+    },
+    {
+      "key": "rut_receptor",
+      "value": "60803000",
+      "type": "string"
+    },
+    {
+      "key": "dv_receptor",
+      "value": "K",
+      "type": "string"
+    },
+    {
+      "key": "tipo_dte",
+      "value": "33",
+      "type": "string"
+    },
+    {
+      "key": "folio_dte",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "fecha_emision_dte",
+      "value": "2026-04-25",
+      "type": "string"
+    },
+    {
+      "key": "monto_dte",
+      "value": "11900",
+      "type": "string"
+    },
+    {
+      "key": "sii_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "track_id",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

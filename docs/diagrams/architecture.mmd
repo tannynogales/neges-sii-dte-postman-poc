@@ -1,0 +1,25 @@
+flowchart LR
+    U[Usuario / operador] --> FE[Frontend ERP SaaS]
+    FE --> API[Backend ERP / API]
+    API --> DTE[Adapter o Motor DTE]
+
+    subgraph TENANT[Configuración por tenant]
+      C1[Datos empresa]
+      C2[Certificado digital]
+      C3[CAF / folios]
+      C4[Configuración tributaria]
+      C5[Estados y auditoría]
+    end
+
+    DTE --> TENANT
+    DTE --> SII[SII Chile]
+
+    subgraph SII[SII Chile]
+      CR[CrSeed]
+      GT[GetTokenFromSeed]
+      UP[DTEUpload]
+      QE[QueryEstUp / QueryEstDte / QueryEstDteAv]
+    end
+
+    API --> DB[(BD ERP multi-tenant)]
+    DTE --> OBJ[(Storage XML/PDF)]

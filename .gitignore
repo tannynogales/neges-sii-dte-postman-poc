@@ -1,0 +1,29 @@
+# Secrets / sensitive files
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.jks
+*.keystore
+*.env
+.env*
+certificates/
+secrets/
+private/
+tokens/
+real-dte/
+real-caf/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Node
+node_modules/
+dist/
+build/
+coverage/

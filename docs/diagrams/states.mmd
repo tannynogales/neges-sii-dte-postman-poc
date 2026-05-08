@@ -1,0 +1,16 @@
+stateDiagram-v2
+    [*] --> draft
+    draft --> xml_generated
+    xml_generated --> xml_signed
+    xml_signed --> auth_seed_requested
+    auth_seed_requested --> token_obtained
+    token_obtained --> uploaded
+    uploaded --> waiting_sii
+    waiting_sii --> accepted
+    waiting_sii --> rejected
+    waiting_sii --> retry_required
+    accepted --> pdf_generated
+    pdf_generated --> delivered
+    rejected --> corrected
+    corrected --> xml_generated
+    delivered --> [*]
